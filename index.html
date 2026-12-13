@@ -161,8 +161,10 @@ main{max-width:1100px;margin:0 auto;padding:8px 16px 32px}
     <p class="big">Hide your 5 secret numbers</p>
     <p class="sub" id="secretHint">The robot can't see them. Tap 5 numbers.</p>
     <div class="pad" id="secretPad"></div>
+    <div id="wagerBox" style="display:grid;gap:10px;justify-items:center">
     <p class="big" style="font-size:24px">How many coins do you wager?</p>
     <label class="wager"><input id="wager" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="000" autocomplete="off" aria-describedby="wagerHint"><span>coins</span></label>
+    </div>
     <p class="sub" id="wagerHint"></p>
     <button class="go" id="startRound" disabled>Start!</button>
   </div>
@@ -281,7 +283,7 @@ const sortN=a=>[...a].sort((x,y)=>x-y);
 
 let mode='single',size=ld('gmn_size',20)===10?10:20;
 const S={level:'easy',p:START,a:START,bet:0,mine:[],ai:[],pTried:[],aTried:[],turn:'p',over:false};
-const M={lobby:null,room:null,code:'',host:false,nick:ld('gmn_nick',''),coins:ld('gmn_mp_coins',START),size:20,round:1,ready:false,bet:0,mine:[],guesses:[],answers:[],reveal:null,seatAt:0,opp:null,oppNick:'',done:0,hadOpp:false,unsub:null};
+const M={lobby:null,room:null,code:'',host:false,nick:ld('gmn_nick',''),coins:ld('gmn_mp_coins',START),size:20,round:1,ready:false,bet:0,mine:[],guesses:[],answers:[],reveal:null,seatAt:0,stake:0,opp:null,oppNick:'',done:0,hadOpp:false,unsub:null};
 if(!Number.isInteger(M.coins)||M.coins<FLOOR)M.coins=START;
 const cur=()=>mode==='single'?S:M;
 const N=()=>mode==='single'?size:M.size;
@@ -320,19 +322,29 @@ function toSetup(){
   show('setup');
 }
 function ready(){
-  const c=cur(),raw=$('wager').value,v=+raw,max=maxBet();
-  const locked=mode==='multi'&&M.ready;
-  const ok=raw!==''&&Number.isInteger(v)&&v>=1&&v<=max;
-  c.bet=ok?v:(locked?c.bet:0);
-  $('wager').setAttribute('aria-invalid',raw!==''&&!ok);
-  const coins=mode==='single'?S.p:M.coins;
-  $('wagerHint').textContent=raw!==''&&!ok?(v>max?`The most you can wager is ${max}.`:'Wager at least 1 coin.'):`You have ${coins} coins. Wager 1 to ${max}.`+(mode==='single'?' The robot matches it.':' Both wagers go in the pot.');
+  const c=cur(),locked=mode==='multi'&&M.ready;
+  const joiner=mode==='multi'&&!M.host;
+  $('wagerBox').classList.toggle('hidden',joiner);
+  if(joiner){
+    c.bet=0;
+    const hb=M.opp&&M.opp.ready?M.opp.bet:0,host=M.oppNick||'The host';
+    $('wagerHint').textContent=hb?`${host} set the wager: ${Math.min(hb,M.coins)} coins each.`+(hb>M.coins?` You have ${M.coins}, so it's ${M.coins} each.`:''):`${host} chooses the wager. You have ${M.coins} coins.`;
+  }else{
+    const raw=$('wager').value,v=+raw,max=maxBet();
+    const ok=raw!==''&&Number.isInteger(v)&&v>=1&&v<=max;
+    c.bet=ok?v:(locked?c.bet:0);
+    $('wager').setAttribute('aria-invalid',raw!==''&&!ok);
+    const coins=mode==='single'?S.p:M.coins;
+    let h=raw!==''&&!ok?(v>max?`The most you can wager is ${max}.`:'Wager at least 1 coin.'):`You have ${coins} coins. Wager 1 to ${max}.`+(mode==='single'?' The robot matches it.':` ${M.oppNick||'Your friend'} puts in the same.`);
+    if(mode==='multi'&&M.opp&&c.bet>M.opp.coins)h+=` ${M.oppNick} has ${M.opp.coins} coins, so it will be ${M.opp.coins} each.`;
+    $('wagerHint').textContent=h;
+  }
   const left=HIDE-c.mine.length;
   const who=mode==='single'?'The robot':(M.oppNick||'Your friend');
   $('secretHint').textContent=locked?`Waiting for ${M.oppNick||'your friend'} to get ready…`:left?`${who} can't see them. Tap ${left} more.`:'All 5 hidden. Tap one again to change it.';
   [...$('secretPad').children].forEach(b=>b.disabled=locked||(!left&&!c.mine.includes(+b.dataset.n)));
   $('wager').disabled=locked;
-  $('startRound').disabled=locked||!(c.mine.length===HIDE&&c.bet);
+  $('startRound').disabled=locked||!(c.mine.length===HIDE&&(joiner||c.bet));
 }
 $('wager').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').slice(0,3);ready()});
 $('wager').addEventListener('keydown',e=>{if(e.key==='Enter'&&!$('startRound').disabled)$('startRound').click()});
@@ -478,7 +490,7 @@ window.addEventListener('pagehide',()=>{if(peer)peer.destroy()});
 {const t=new URLSearchParams(location.search).get('t');
  if(t&&/^[A-Za-z0-9]{4}$/.test(t)){openLobby();$('joinCode').value=t.toUpperCase();lobbyMsg(`Type your name, then tap Join to play at table ${t.toUpperCase()}.`)}}
 
-function resetRound(){Object.assign(M,{ready:false,bet:0,mine:[],guesses:[],answers:[],reveal:null})}
+function resetRound(){Object.assign(M,{ready:false,bet:0,stake:0,mine:[],guesses:[],answers:[],reveal:null})}
 function push(){
   if(!conn||!conn.open)return;
   conn.send({t:'state',nick:myName(),coins:M.coins,host:M.host,size:M.size,seatAt:M.seatAt,round:M.round,ready:M.ready,bet:M.ready?M.bet:0,guesses:M.guesses,answers:M.answers,reveal:M.reveal});
@@ -573,7 +585,7 @@ function afterOppLeft(){
   }else{leaveTable();show('lobby');showBrowse(`${who} left the table.`)}
 }
 function mpReady(){
-  if(M.mine.length!==HIDE||!M.bet)return;
+  if(M.mine.length!==HIDE||(M.host&&!M.bet))return;
   M.ready=true;push();ready();mpUpdate();
 }
 function seq(o){
@@ -594,12 +606,12 @@ function seq(o){
 function mpUpdate(){
   const o=M.opp;if(!o)return;
   if(screen==='setup')ready();
-  const live=o.round===M.round&&o.ready&&M.ready;
+  const live=o.round===M.round&&o.ready&&M.ready&&(M.host?M.bet:o.bet)>0;
   if(!live)return;
   let changed=false;
   while(M.answers.length<o.guesses.length){M.answers.push(M.mine.includes(o.guesses[M.answers.length]));changed=true}
   if(changed)push();
-  if(screen!=='game'){$('pHist').textContent='';$('aHist').textContent=`${o.nick}'s guesses show here.`;show('game')}
+  if(screen!=='game'){M.stake=Math.max(1,Math.min(M.host?M.bet:o.bet,M.host?o.coins:M.coins));$('pHist').textContent='';$('aHist').textContent=`${o.nick}'s guesses show here.`;show('game')}
   const st=seq(o);
   mpDraw(o,st);
   if(st.winner&&M.done!==M.round)mpEnd(o,st.winner==='me');
@@ -610,7 +622,7 @@ function mpDraw(o,st){
   if(o.reveal&&o.reveal.length===HIDE)cards=sortN(o.reveal);
   else{const f=sortN([...myHit]);cards=f.concat(Array(Math.max(0,HIDE-f.length)).fill(0))}
   const myTurn=!st.winner&&st.turn==='me'&&!st.pending;
-  drawBoard({pCoins:M.coins,oCoins:o.coins,pot:st.winner?0:M.bet+o.bet,pFound:st.hits.me,oFound:st.hits.opp,oName:o.nick,
+  drawBoard({pCoins:M.coins,oCoins:o.coins,pot:st.winner?0:M.stake*2,pFound:st.hits.me,oFound:st.hits.opp,oName:o.nick,
     myGuess:new Set(M.guesses),myHit,lock:!myTurn,oppCards:cards,mine:M.mine,oGuess:new Set(o.guesses)});
   const lastMe=M.guesses.length?M.guesses[M.guesses.length-1]:0,ansMe=o.answers[M.guesses.length-1];
   $('pHist').textContent=lastMe?(ansMe===undefined?`${lastMe}? Checking…`:ansMe?`${lastMe} is one of them!`:`${lastMe} is not one of them.`):'';
@@ -630,7 +642,7 @@ function mpGuess(g){
 function mpEnd(o,win){
   M.done=M.round;
   const before=M.coins;
-  if(win)M.coins+=o.bet;else M.coins=Math.max(FLOOR,M.coins-M.bet);
+  if(win)M.coins+=M.stake;else M.coins=Math.max(FLOOR,M.coins-M.stake);
   sv('gmn_mp_coins',M.coins);
   M.reveal=sortN(M.mine);push();
   const tries=win?M.guesses.length:o.guesses.length;
